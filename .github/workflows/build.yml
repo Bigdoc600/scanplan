@@ -2,11 +2,36 @@ name: Compiler ScanPlan
 on:
   push:
   workflow_dispatch:
+  schedule:
+    - cron: "17 * * * *"
 permissions:
   contents: read
+  actions: read
 jobs:
+  verifier:
+    runs-on: ubuntu-latest
+    outputs:
+      faire: ${{ steps.v.outputs.faire }}
+    steps:
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+            --jq "[.artifacts[] | select(.workflow_run.head_sha == \"$GITHUB_SHA\")] | length")
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$n" -gt 0 ]; then
+            echo "faire=non" >> "$GITHUB_OUTPUT"
+          else
+            echo "faire=oui" >> "$GITHUB_OUTPUT"
+          fi
   ipa:
-    runs-on: macos-15-intel
+    needs: verifier
+    if: needs.verifier.outputs.faire == 'oui'
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [macos-15, macos-26]
+    runs-on: ${{ matrix.machine }}
     steps:
       - uses: actions/checkout@v4
       - name: Extraire le projet
@@ -20,6 +45,12 @@ jobs:
       - name: Afficher les erreurs
         if: failure()
         run: grep -E "error:" build.log | sort -u | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Garder le journal des erreurs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: erreurs-${{ matrix.machine }}
+          path: build.log
       - name: Fabriquer le fichier IPA
         run: |
           mkdir Payload
@@ -27,5 +58,5 @@ jobs:
           zip -qry ScanPlan.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: ScanPlan-ipa
+          name: ScanPlan-ipa-${{ matrix.machine }}
           path: ScanPlan.ipa
