@@ -1,0 +1,31 @@
+name: Compiler ScanPlan
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extraire le projet
+        run: unzip -q -o ScanPlan.zip
+      - name: Compiler
+        run: |
+          set -o pipefail
+          xcodebuild -project ScanPlan/ScanPlan.xcodeproj -target ScanPlan \
+            -configuration Release -sdk iphoneos SYMROOT="$PWD/build" \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log
+      - name: Afficher les erreurs
+        if: failure()
+        run: grep -E "error:" build.log | sort -u | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Fabriquer le fichier IPA
+        run: |
+          mkdir Payload
+          cp -R build/Release-iphoneos/ScanPlan.app Payload/
+          zip -qry ScanPlan.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ScanPlan-ipa
+          path: ScanPlan.ipa
